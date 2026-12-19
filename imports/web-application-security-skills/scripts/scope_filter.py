@@ -1,116 +1,170 @@
 #!/usr/bin/env python3
-"""Filter URLs against include/exclude regex patterns in an engagement scope.md.
-
-Usage:
-  python scripts/scope_filter.py scope.md --test https://app.example.test/api
-  python scripts/scope_filter.py scope.md --file urls.txt --json
-  cat urls.txt | python scripts/scope_filter.py scope.md --stdin
 """
-import argparse
-import json
+scope_filter.py — Parse scope.md and filter URLs against regex include/exclude rules.
+
+Usage as a library (from the skill scripts):
+    from scope_filter import ScopeFilter
+    sf = ScopeFilter.from_scope_file("targets/example-target/scope.md")
+    sf.is_in_scope("https://api.example-corp.com/users/123")  # True
+    sf.is_in_scope("https://status.example-corp.com/health")  # False
+    filtered = sf.filter_urls(list_of_urls)  # returns only in-scope URLs
+
+Usage from CLI:
+    python scripts/scope_filter.py targets/example-target/scope.md --test "https://api.example-corp.com/users"
+    python scripts/scope_filter.py targets/example-target/scope.md --file urls.txt
+    echo "https://example-corp.com/login" | python scripts/scope_filter.py targets/example-target/scope.md --stdin
+"""
+
 import re
 import sys
+import argparse
 from pathlib import Path
+from typing import Optional
 
 
 class ScopeFilter:
-    """Fail-closed URL scope matcher: include must match, exclude must not."""
+    """Filters URLs using regex include/exclude patterns parsed from scope.md."""
 
     def __init__(self, include_patterns: list[str], exclude_patterns: list[str]):
         self.include_regexes = []
         self.exclude_regexes = []
-        for pattern in include_patterns:
-            try:
-                self.include_regexes.append(re.compile(pattern.strip()))
-            except re.error as exc:
-                raise ValueError(f"Invalid include regex {pattern!r}: {exc}") from exc
-        for pattern in exclude_patterns:
-            try:
-                self.exclude_regexes.append(re.compile(pattern.strip()))
-            except re.error as exc:
-                raise ValueError(f"Invalid exclude regex {pattern!r}: {exc}") from exc
+
+        for p in include_patterns:
+            p = p.strip()
+            if p:
+                try:
+                    self.include_regexes.append(re.compile(p))
+                except re.error as e:
+                    print(f"WARNING: Invalid include regex '{p}': {e}", file=sys.stderr)
+
+        for p in exclude_patterns:
+            p = p.strip()
+            if p:
+                try:
+                    self.exclude_regexes.append(re.compile(p))
+                except re.error as e:
+                    print(f"WARNING: Invalid exclude regex '{p}': {e}", file=sys.stderr)
 
     def is_in_scope(self, url: str) -> bool:
+        """Check if a URL is in scope. Include must match, exclude must not."""
         if not self.include_regexes:
             return False
-        if not any(rx.search(url) for rx in self.include_regexes):
+
+        included = any(r.search(url) for r in self.include_regexes)
+        if not included:
             return False
-        return not any(rx.search(url) for rx in self.exclude_regexes)
+
+        excluded = any(r.search(url) for r in self.exclude_regexes)
+        return not excluded
 
     def filter_urls(self, urls: list[str]) -> list[str]:
-        return [url for url in urls if self.is_in_scope(url)]
+        """Return only in-scope URLs from a list."""
+        return [u for u in urls if self.is_in_scope(u)]
 
     def summary(self) -> str:
-        lines = [f"Include patterns ({len(self.include_regexes)}):"]
-        lines.extend(f"  + {rx.pattern}" for rx in self.include_regexes)
+        """Return a human-readable summary of the scope rules."""
+        lines = []
+        lines.append(f"Include patterns ({len(self.include_regexes)}):")
+        for r in self.include_regexes:
+            lines.append(f"  + {r.pattern}")
         lines.append(f"Exclude patterns ({len(self.exclude_regexes)}):")
-        lines.extend(f"  - {rx.pattern}" for rx in self.exclude_regexes)
+        for r in self.exclude_regexes:
+            lines.append(f"  - {r.pattern}")
         return "\n".join(lines)
 
     @classmethod
     def from_scope_file(cls, filepath: str) -> "ScopeFilter":
-        content = Path(filepath).read_text(encoding="utf-8")
-        include, exclude = [], []
-        section = None
-        in_code = False
-        for line in content.splitlines():
+        """Parse a scope.md file and extract include/exclude regex patterns."""
+        content = Path(filepath).read_text()
+        include_patterns = []
+        exclude_patterns = []
+
+        # State machine: track which section we're in
+        section = None  # "include" or "exclude"
+        in_code_block = False
+
+        for line in content.split("\n"):
             stripped = line.strip()
+
+            # Detect section headers
             lower = stripped.lower()
             if "### include" in lower and "pattern" in lower:
                 section = "include"
                 continue
-            if "### exclude" in lower and "pattern" in lower:
+            elif "### exclude" in lower and "pattern" in lower:
                 section = "exclude"
                 continue
-            if stripped.startswith(("### ", "## ")) and not in_code:
-                section = None
+            elif stripped.startswith("### ") or stripped.startswith("## "):
+                # New section that isn't include/exclude — stop collecting
+                if section is not None and not in_code_block:
+                    section = None
                 continue
+
+            # Track code blocks
             if stripped.startswith("```"):
-                in_code = not in_code
+                in_code_block = not in_code_block
                 continue
-            if in_code and section and stripped:
-                (include if section == "include" else exclude).append(stripped)
-        return cls(include, exclude)
+
+            # Collect patterns inside code blocks in the right section
+            if in_code_block and section and stripped:
+                if section == "include":
+                    include_patterns.append(stripped)
+                elif section == "exclude":
+                    exclude_patterns.append(stripped)
+
+        return cls(include_patterns, exclude_patterns)
 
 
-def main() -> int:
+def main():
     parser = argparse.ArgumentParser(description="Filter URLs against scope.md regex rules")
-    parser.add_argument("scope_file")
-    parser.add_argument("--test", metavar="URL")
-    parser.add_argument("--file", metavar="FILE")
-    parser.add_argument("--stdin", action="store_true")
-    parser.add_argument("--summary", action="store_true")
-    parser.add_argument("--json", action="store_true")
+    parser.add_argument("scope_file", help="Path to scope.md file")
+    parser.add_argument("--test", help="Test a single URL against scope", metavar="URL")
+    parser.add_argument("--file", help="Filter URLs from a file (one per line)", metavar="FILE")
+    parser.add_argument("--stdin", action="store_true", help="Read URLs from stdin")
+    parser.add_argument("--summary", action="store_true", help="Print scope rules summary")
+    parser.add_argument("--json", action="store_true", help="Output as JSON")
     args = parser.parse_args()
-    try:
-        scope = ScopeFilter.from_scope_file(args.scope_file)
-    except (OSError, ValueError) as exc:
-        parser.error(str(exc))
+
+    sf = ScopeFilter.from_scope_file(args.scope_file)
+
     if args.summary:
-        print(scope.summary())
-        return 0
+        print(sf.summary())
+        return
+
     if args.test:
-        result = {"url": args.test, "in_scope": scope.is_in_scope(args.test)}
+        result = sf.is_in_scope(args.test)
         if args.json:
-            print(json.dumps(result))
+            import json
+            print(json.dumps({"url": args.test, "in_scope": result}))
         else:
-            print(f"{'IN SCOPE' if result['in_scope'] else 'OUT OF SCOPE'}: {args.test}")
-        return 0
+            status = "IN SCOPE" if result else "OUT OF SCOPE"
+            print(f"{status}: {args.test}")
+        return
+
+    # Batch filtering from file or stdin
+    urls = []
     if args.file:
-        urls = Path(args.file).read_text(encoding="utf-8").splitlines()
+        urls = Path(args.file).read_text().strip().split("\n")
     elif args.stdin:
-        urls = sys.stdin.read().splitlines()
+        urls = sys.stdin.read().strip().split("\n")
     else:
         parser.print_help()
-        return 0
-    filtered = scope.filter_urls(urls)
+        return
+
+    filtered = sf.filter_urls(urls)
+
     if args.json:
-        print(json.dumps({"total": len(urls), "in_scope": len(filtered),
-                          "out_of_scope": len(urls) - len(filtered), "urls": filtered}, indent=2))
+        import json
+        print(json.dumps({
+            "total": len(urls),
+            "in_scope": len(filtered),
+            "out_of_scope": len(urls) - len(filtered),
+            "urls": filtered
+        }, indent=2))
     else:
-        print("\n".join(filtered))
-    return 0
+        for u in filtered:
+            print(u)
 
 
 if __name__ == "__main__":
-    raise SystemExit(main())
+    main()
