@@ -1,0 +1,19 @@
+{
+  "name": "web-application-security-toolkit",
+  "version": "1.0.0",
+  "description": "Portable, authorized web application security assessment agents, commands, skills, templates, and helper scripts.",
+  "author": {
+    "name": "agentic_r3d contributors"
+  },
+  "keywords": [
+    "penetration-testing",
+    "bug-bounty",
+    "web-application-security",
+    "owasp",
+    "burp-suite",
+    "playwright"
+  ],
+  "commands": "./.claude/commands",
+  "agents": "./.claude/agents",
+  "skills": "./.claude/skills"
+}
