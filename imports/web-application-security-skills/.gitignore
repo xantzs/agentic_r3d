@@ -1,0 +1,32 @@
+# Target data and engagement artifacts
+targets/
+engagements/
+reports/private/
+
+# Local settings and MCP configuration
+.mcp.json
+.claude/settings.json
+.claude/settings.local.json
+
+# Secrets
+.env
+.env.*
+*.pem
+*.key
+credentials.json
+secrets.json
+*token*
+
+# Generated and temporary files
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/
+*.swp
+*.swo
+*.burp
+*.xlsx
