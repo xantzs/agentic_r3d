@@ -1,0 +1,13 @@
+{
+  "name": "agentic-r3d-marketplace",
+  "owner": {
+    "name": "agentic_r3d contributors"
+  },
+  "plugins": [
+    {
+      "name": "web-application-security-toolkit",
+      "source": "./",
+      "description": "Portable authorized web application security assessment toolkit with reusable agents, commands, skills, templates, and helper scripts."
+    }
+  ]
+}
